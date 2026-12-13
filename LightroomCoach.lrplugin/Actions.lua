@@ -235,9 +235,22 @@ end
 
 
 -- Apply develop settings to selected photos
-local function applyDevelopSettings(params)
+local function applyDevelopSettings(params, analyzedPhoto, analyzedCatalog)
   local catalog = LrApplication.activeCatalog()
-  local photos = catalog:getTargetPhotos()
+  local photos
+  if analyzedPhoto then
+    local current = catalog:getTargetPhoto()
+    if catalog ~= analyzedCatalog or not current
+        or (current ~= analyzedPhoto and (not current.localIdentifier
+          or current.localIdentifier ~= analyzedPhoto.localIdentifier)) then
+      LrDialogs.message("Selection changed", "Analyze the selected photo again before applying edits.", "info")
+      return false
+    end
+    -- Only the analyzed photo was sent to Gemini, even if a group is selected.
+    photos = { analyzedPhoto }
+  else
+    photos = catalog:getTargetPhotos()
+  end
   
   if #photos == 0 then
     LrDialogs.message("No photos selected", "Please select photos to edit.", "info")
@@ -336,6 +349,7 @@ local function applyDevelopSettings(params)
   end
   
   lastAction = {
+    catalog = catalog,
     photos = photos,
     originalSettings = originalSettings
   }
@@ -350,7 +364,7 @@ function Actions.undo()
     return
   end
   
-  local catalog = LrApplication.activeCatalog()
+  local catalog = lastAction.catalog
   catalog:withWriteAccessDo("Undo AI Coach Settings", function()
     for i, photo in ipairs(lastAction.photos) do
       photo:applyDevelopSettings(lastAction.originalSettings[i])
@@ -362,7 +376,7 @@ function Actions.undo()
 end
 
 -- Main action handler
-function Actions.maybePerform(responseText)
+function Actions.maybePerform(responseText, analyzedPhoto, analyzedCatalog)
   local action = extractJSON(responseText)
   
   if not action or not action.action then
@@ -373,7 +387,7 @@ function Actions.maybePerform(responseText)
   local actionName = action.action:lower():gsub("_", "")
   if actionName == "applydevelopsettings" and action.params then
     LrTasks.startAsyncTask(function()
-      local success = applyDevelopSettings(action.params)
+      local success = applyDevelopSettings(action.params, analyzedPhoto, analyzedCatalog)
       
       if success then
         -- Build confirmation message with nice names

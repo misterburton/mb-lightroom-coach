@@ -12,6 +12,9 @@ local LrTasks = import 'LrTasks'
 
 local JSON = require 'JSON'
 
+-- Stable text-output model; both requests return coaching, not generated images.
+local GENERATE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+
 -- Inline Base64 Encoder for maximum compatibility
 -- Prevents "Could not load toolkit script" errors with external files
 local function base64Encode(data)
@@ -212,7 +215,7 @@ local function handleResponse(response)
   local success, decoded = pcall(JSON.decode, response)
   
   -- Error handling for Gemini format
-  if not success or not decoded then
+  if not success or type(decoded) ~= "table" then
     return { 
       success = false, 
       text = "Invalid JSON response from Gemini API." 
@@ -225,7 +228,7 @@ local function handleResponse(response)
     }
   end
 
-  if not decoded or not decoded.candidates or #decoded.candidates == 0 then
+  if type(decoded.candidates) ~= "table" or type(decoded.candidates[1]) ~= "table" then
     return { 
       success = false, 
       text = "Invalid response from Gemini API." 
@@ -235,10 +238,18 @@ local function handleResponse(response)
   -- Extract text from Gemini candidate
   local content = ""
   local candidate = decoded.candidates[1]
-  if candidate.content and candidate.content.parts then
+  if candidate.finishReason and candidate.finishReason ~= "STOP" then
+    return { success = false, text = "Gemini did not complete its response. No edits were applied." }
+  end
+  if type(candidate.content) == "table" and type(candidate.content.parts) == "table" then
     for _, part in ipairs(candidate.content.parts) do
-      content = content .. (part.text or "")
+      if type(part) == "table" and not part.thought and type(part.text) == "string" then
+        content = content .. part.text
+      end
     end
+  end
+  if not content:find("%S") then
+    return { success = false, text = "Gemini returned no coaching text. No edits were applied." }
   end
 
   return { 
@@ -293,14 +304,13 @@ function Gemini.ask(history, context)
     },
     contents = contents,
     generationConfig = {
-      temperature = 0.7,
       maxOutputTokens = 25000,
     }
   })
 
-  -- Make API call to Gemini 3 Pro Preview
+  -- Send text-only chat to Gemini
   local response, hdrs = LrHttp.post(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-preview:generateContent",
+    GENERATE_URL,
     body,
     { 
       { field = "Content-Type", value = "application/json" },
@@ -381,14 +391,12 @@ function Gemini.analyze(photo)
       }
     },
     generationConfig = {
-      temperature = 0.4,
       maxOutputTokens = 25000,
-      thinkingConfig = { includeThoughts = true }, -- Enable thinking for Nano Banana
     }
   })
   
   local response, hdrs = LrHttp.post(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent",
+    GENERATE_URL,
     body,
     { 
       { field = "Content-Type", value = "application/json" },

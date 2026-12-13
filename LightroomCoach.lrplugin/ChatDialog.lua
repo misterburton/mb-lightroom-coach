@@ -22,7 +22,7 @@ local GITHUB_OWNER = "misterburton"
 local GITHUB_REPO = "mb-lightroom-coach"
 
 -- Current plugin version (update this alongside Info.lua when releasing)
-local CURRENT_VERSION = "2.3.0"
+local CURRENT_VERSION = "2.3.1"
 
 local ChatDialog = {}
 
@@ -222,9 +222,9 @@ function ChatDialog.present()
       end
 
       -- Helper to process AI response
-      local function processResponse(response)
+      local function processResponse(response, analyzedPhoto, analyzedCatalog)
         if response.success then
-          local actionResult = Actions.maybePerform(response.text)
+          local actionResult = Actions.maybePerform(response.text, analyzedPhoto, analyzedCatalog)
           local displayText = response.text
           
           displayText = displayText:gsub("```json.*", "")
@@ -283,7 +283,7 @@ function ChatDialog.present()
         LrTasks.startAsyncTask(function()
            local response = Gemini.analyze(photo)
            stopSpinner()
-           processResponse(response)
+           processResponse(response, photo, catalog)
         end)
       end
 
