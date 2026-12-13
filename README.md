@@ -1,6 +1,6 @@
 # Lightroom Coach
 
-An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, providing real-time guidance, photo analysis, and transparent editing powered by Google's Gemini 3 AI models.
+An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, providing real-time guidance, photo analysis, and transparent editing powered by Google's Gemini 3.8 Flash.
 
 ## Features
 
@@ -9,7 +9,7 @@ An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, prov
 - **In-App Chat Interface**: Floating dialog with conversational AI that understands Lightroom Classic
 - **Transparent Learning**: All edits appear as separate steps in your History panel so you can see exactly what changed
 - **Context-Aware**: AI knows your current module, selected photos, and white balance mode for accurate suggestions
-- **Thinking Models**: Powered by Gemini 3 Pro with extended reasoning for nuanced photo analysis
+- **Thinking Models**: Gemini 3.8 Flash handles both chat and photo analysis
 
 ## Installation
 
@@ -96,14 +96,7 @@ The assistant can automatically adjust:
 
 ## Cost Considerations
 
-This plug-in uses Google's Gemini 3 models:
-- **Gemini 3 Pro Preview** (chat/edits): $2.00/1M input tokens, $12.00/1M output tokens
-- **Gemini 3 Pro Image Preview** (photo analysis): $2.00/1M input tokens, $12.00/1M output tokens (text), $120.00/1M output tokens (images)
-
-**Typical costs:**
-- Edit request: ~$0.005 (half a cent)
-- Photo analysis: ~$0.016 (1.6¢)
-- Most users spend under $1/month with regular use
+Both features use Gemini 3.8 Flash. Photo analysis sends a thumbnail and receives text; it does not generate images. Usage is billed by Google. See [current Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash).
 
 Monitor your usage at [Google Cloud Console](https://console.cloud.google.com/billing).
 
@@ -158,9 +151,7 @@ LightroomCoach.lrplugin/
 ## Technical Details
 
 ### AI Models
-- **Gemini 3 Pro Preview** (`gemini-3-pro-preview`): Text-based chat and editing requests
-- **Gemini 3 Pro Image Preview** (`gemini-3-pro-image-preview`): Photo analysis with vision capabilities
-- Both models use extended thinking for improved reasoning
+- **Gemini 3.8 Flash** (`gemini-3.8-flash`): Text chat, editing guidance, and image-to-text photo analysis.
 
 ### Special Features
 - **Temperature/Tint Intelligence**: Automatically detects if your photo uses Kelvin mode (RAW) or slider mode (JPEG/TIFF) and adjusts values accordingly
@@ -170,7 +161,7 @@ LightroomCoach.lrplugin/
 
 ## Privacy & Data Usage
 
-Since this plugin requires **Pay-as-you-go billing**, your content is **NOT** used to train or improve Google's products. Your data is processed according to [Google's Cloud Data Processing Addendum](https://ai.google.dev/gemini-api/terms) and retained only temporarily for abuse monitoring.
+Use a billing-enabled Google project for photo analysis. Google treats free and paid use differently; see the [Gemini API terms](https://aistudio.google.com/docs/terms) for data use.
 
 This plugin only sends to Google's servers:
 - Your chat messages
