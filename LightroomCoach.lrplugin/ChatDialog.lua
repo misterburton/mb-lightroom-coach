@@ -22,7 +22,7 @@ local GITHUB_OWNER = "misterburton"
 local GITHUB_REPO = "mb-lightroom-coach"
 
 -- Current plugin version (update this alongside Info.lua when releasing)
-local CURRENT_VERSION = "2.3.1"
+local CURRENT_VERSION = "2.3.2"
 
 local ChatDialog = {}
 
@@ -200,7 +200,7 @@ function ChatDialog.present()
       end
 
       -- Helper to add message to transcript
-      local function addToTranscript(role, message, skipPrefix)
+      local function addToTranscript(role, message, skipPrefix, modelResponse)
         local cleanMessage = message:gsub("\\n", "\n"):gsub("\\r", "")
         cleanMessage = cleanMarkdown(cleanMessage)
         
@@ -217,33 +217,24 @@ function ChatDialog.present()
           else
               props.transcript = props.transcript .. "COACH: " .. cleanMessage
           end
-          table.insert(chatHistory, { role = "assistant", text = message })
+          table.insert(chatHistory, {
+            role = "assistant",
+            text = message,
+            modelParts = modelResponse and modelResponse.modelParts
+          })
         end
       end
 
       -- Helper to process AI response
       local function processResponse(response, analyzedPhoto, analyzedCatalog)
         if response.success then
-          local actionResult = Actions.maybePerform(response.text, analyzedPhoto, analyzedCatalog)
+          if response.action then
+            Actions.maybePerform(response.action, analyzedPhoto, analyzedCatalog)
+          end
           local displayText = response.text
-          
-          displayText = displayText:gsub("```json.*", "")
-          displayText = displayText:gsub("```.*", "")
-          while displayText:find("{") do
-            local oldText = displayText
-            displayText = displayText:gsub("{[^{}]*}", "")
-            if displayText == oldText then break end
-          end
-          displayText = displayText:gsub("^%s+", ""):gsub("%s+$", ""):gsub("\n+", "\n")
-          
-          if displayText ~= "" then
-            local isAnalysis = displayText:find("════") or displayText:find("𝐀𝐍𝐀𝐋𝐘𝐒𝐈𝐒") or displayText:find("𝐂𝐎𝐀𝐂𝗛")
-            addToTranscript("assistant", displayText, isAnalysis)
-          elseif actionResult then
-            addToTranscript("assistant", "Applying settings...")
-          else
-            addToTranscript("assistant", "Could not identify action. Raw response:\n" .. response.text)
-          end
+          local isAnalysis = displayText:find("════") or displayText:find("𝐀𝐍𝐀𝐋𝐘𝐒𝐈𝐒") or displayText:find("𝐂𝐎𝐀𝐂𝗛")
+          -- Only retain original parts for chat. Analyze is a separate image request.
+          addToTranscript("assistant", displayText, isAnalysis, not analyzedPhoto and response or nil)
         else
           addToTranscript("assistant", "Error: " .. response.text)
         end

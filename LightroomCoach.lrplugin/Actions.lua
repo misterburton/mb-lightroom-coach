@@ -144,6 +144,13 @@ local PARAM_MAP = {
   lumMagenta = "LuminanceAdjustmentMagenta",
 }
 
+-- Share the existing, supported parameter names with the model's response schema.
+function Actions.supportedParameterNames()
+  local names = {}
+  for name in pairs(PARAM_MAP) do names[#names + 1] = name end
+  return names
+end
+
 -- Human-readable names for history steps
 local HISTORY_NAMES = {
   Exposure2012 = "Exposure",

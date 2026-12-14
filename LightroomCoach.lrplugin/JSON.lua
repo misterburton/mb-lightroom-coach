@@ -7,8 +7,20 @@ Based on public domain JSON library
 
 local JSON = {}
 
--- Decode JSON string to Lua table
-function JSON.decode(str)
+local ESCAPES = { ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t' }
+
+local function utf8CodePoint(n)
+  if n <= 0x7f then return string.char(n) end
+  if n <= 0x7ff then return string.char(0xc0 + math.floor(n / 64), 0x80 + n % 64) end
+  if n <= 0xffff then
+    return string.char(0xe0 + math.floor(n / 4096), 0x80 + math.floor(n / 64) % 64, 0x80 + n % 64)
+  end
+  return string.char(0xf0 + math.floor(n / 262144), 0x80 + math.floor(n / 4096) % 64,
+    0x80 + math.floor(n / 64) % 64, 0x80 + n % 64)
+end
+
+-- The Gemini adapter uses strict string decoding. Leave legacy callers unchanged.
+function JSON.decode(str, decodeEscapes)
   if type(str) ~= 'string' then
     return nil
   end
@@ -34,15 +46,48 @@ function JSON.decode(str)
       -- String
       pos = pos + 1
       local start = pos
+      local parts = {}
       while pos <= strlen do
         c = str:sub(pos, pos)
         if c == '"' then
-          local result = str:sub(start, pos - 1)
+          local rest = str:sub(start, pos - 1)
           pos = pos + 1
-          return result
+          if not decodeEscapes then return rest end
+          parts[#parts + 1] = rest
+          return table.concat(parts)
         elseif c == '\\' then
-          pos = pos + 2
+          if not decodeEscapes then
+            pos = pos + 2
+          else
+            parts[#parts + 1] = str:sub(start, pos - 1)
+            local escape = str:sub(pos + 1, pos + 1)
+            if escape == 'u' then
+              local hex = str:sub(pos + 2, pos + 5)
+              local code = hex:match('^%x%x%x%x$') and tonumber(hex, 16)
+              if not code then error('Invalid Unicode escape') end
+              pos = pos + 6
+              if code >= 0xd800 and code <= 0xdbff then
+                hex = str:sub(pos + 2, pos + 5)
+                local low = hex:match('^%x%x%x%x$') and tonumber(hex, 16)
+                if str:sub(pos, pos + 1) ~= '\\u' or not low or low < 0xdc00 or low > 0xdfff then
+                  error('Invalid Unicode surrogate pair')
+                end
+                code = 0x10000 + (code - 0xd800) * 0x400 + low - 0xdc00
+                pos = pos + 6
+              elseif code >= 0xdc00 and code <= 0xdfff then
+                error('Invalid Unicode surrogate')
+              end
+              parts[#parts + 1] = utf8CodePoint(code)
+            elseif ESCAPES[escape] then
+              parts[#parts + 1] = ESCAPES[escape]
+              pos = pos + 2
+            else
+              error('Invalid JSON string escape')
+            end
+            start = pos
+          end
         else
+          if decodeEscapes and string.byte(c) < 32 then error('Invalid JSON string character') end
           pos = pos + 1
         end
       end
@@ -61,6 +106,7 @@ function JSON.decode(str)
       
       while true do
         skip_whitespace()
+        if decodeEscapes and str:sub(pos, pos) ~= '"' then error('Invalid JSON key') end
         local key = decode_value()
         if not key then return nil end
         
@@ -152,7 +198,12 @@ function JSON.decode(str)
     end
   end
   
-  return decode_value()
+  local result = decode_value()
+  if decodeEscapes then
+    skip_whitespace()
+    if pos <= strlen then return nil end
+  end
+  return result
 end
 
 -- Encode Lua table to JSON string
@@ -167,16 +218,22 @@ function JSON.encode(val)
     elseif t == 'number' then
       return tostring(v)
     elseif t == 'string' then
-      return '"' .. v:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n') .. '"'
+      return '"' .. v:gsub('[%z\1-\31\\"]', function(c)
+        if c == '\\' then return '\\\\' end
+        if c == '"' then return '\\"' end
+        return string.format('\\u%04x', string.byte(c))
+      end) .. '"'
     elseif t == 'table' then
       -- Check if array or object
       local is_array = true
       local count = 0
-      for k, _ in pairs(v) do
+      for k in pairs(v) do
+        if type(k) ~= 'number' or k < 1 or k % 1 ~= 0 then is_array = false end
         count = count + 1
-        if type(k) ~= 'number' or k ~= count then
-          is_array = false
-          break
+      end
+      if is_array then
+        for i = 1, count do
+          if v[i] == nil then is_array = false; break end
         end
       end
       

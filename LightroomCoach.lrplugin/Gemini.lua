@@ -11,9 +11,41 @@ local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 
 local JSON = require 'JSON'
+local Actions = require 'Actions'
 
--- Stable text-output model; both requests return coaching, not generated images.
-local GENERATE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+-- Both paths use text output, including when the input is a photo.
+local MODEL = "gemini-4-neon"
+local GENERATE_URL = "https://generativelanguage.googleapis.com/v1beta/models/" .. MODEL .. ":generateContent"
+
+local editFields = {}
+for _, name in ipairs(Actions.supportedParameterNames()) do
+  editFields[name] = { type = "number" }
+end
+
+-- Gemini 4 can reject a prompt-only pseudo-tool command. Constrain the
+-- coaching and Lightroom adjustments together without a second API request.
+local COACH_RESPONSE_SCHEMA = {
+  type = "object",
+  additionalProperties = false,
+  required = { "coaching" },
+  properties = {
+    coaching = { type = "string", description = "Meaningful Lightroom coaching text for the user." },
+    adjustments = {
+      type = "object",
+      additionalProperties = false,
+      description = "Include only settings to apply. Omit when no edit is requested.",
+      properties = editFields
+    }
+  }
+}
+
+local function generationConfig(thinkingLevel)
+  return {
+    responseMimeType = "application/json",
+    responseJsonSchema = COACH_RESPONSE_SCHEMA,
+    thinkingConfig = { thinkingLevel = thinkingLevel }
+  }
+end
 
 -- Inline Base64 Encoder for maximum compatibility
 -- Prevents "Could not load toolkit script" errors with external files
@@ -92,23 +124,20 @@ Your goal is to help users achieve professional results in Adobe Lightroom Class
 
 IMPORTANT: You CANNOT see the user's photo in this chat. If the user asks about visual aspects of their image (blur, sharpness, composition, colors, exposure problems, what's in the photo, etc.), tell them to click the "📷 Analyze & Coach" button at the top of the dialog. That feature sends the image for visual analysis and provides personalized feedback.
 
-For EDIT requests (brighten, fix lighting, make it pop), return a JSON object to apply settings:
-{"action":"apply_develop_settings","params":{"exposure":0.5,"contrast":10}}
-
-Supported params: exposure, contrast, highlights, shadows, whites, blacks, clarity, vibrance, saturation, texture, dehaze, temperature, tint, sharpness, luminanceNoise.
-
-For QUESTIONS about Lightroom tools and techniques, provide concise, expert answers.]]
+For explicit EDIT requests (brighten, fix lighting, make it pop), set the numeric adjustments you recommend and explain them concisely to the user.
+For QUESTIONS about Lightroom tools and techniques, provide a concise, expert answer and omit adjustments.
+Never ask the host to call a function.]]
 
 local VISION_SYSTEM_PROMPT = [[Analyze this photo and provide a professional editing guide for Adobe Lightroom Classic.
 
 Role: You are a high-end professional photo editor and Lightroom expert. Your goal is to maximize the visual impact of the image while maintaining a professional, realistic aesthetic.
 
 FORMATTING INSTRUCTIONS:
-Since you can only output plain text, you MUST use Unicode and ASCII characters to create a beautiful, structured layout.
+In your coaching text, use Unicode and ASCII characters to create a structured layout.
 1. Use heavy separators (e.g. "══════════════════════════════") for main sections.
 2. Use light separators (e.g. "──────────────────────────────") for subsections.
 3. Use icons for visual interest (e.g. 📸, 🛠, 1️⃣, •).
-4. Do NOT mention "JSON", "Code", or technical system internals in your thoughts or output. Speak only about photography.
+4. Speak only about photography, not about the response format or system internals.
 5. Use "Math Sans Bold" unicode characters for ALL headers (e.g. 𝐀𝐍𝐀𝐋𝐘𝐒𝐈𝐒 instead of ANALYSIS).
 5. Use "Math Sans Bold" unicode characters for Parameter + Value pairs AND tool names (e.g. 𝗘𝘅𝗽𝗼𝘀𝘂𝗿𝗲 +𝟬.𝟱𝟬: or 𝗥𝗮𝗱𝗶𝗮𝗹 𝗚𝗿𝗮𝗱𝗶𝗲𝗻𝘁:).
 6. For EVERY adjustment, provide a brief, educational reason (e.g. "to recover highlight detail").
@@ -140,14 +169,8 @@ Example Layout:
 
 ***
 
-JSON Command:
-(A JSON block containing the *apply_develop_settings* action.)
-
-Supported JSON Parameters (for automation):
-- exposure, contrast, highlights, shadows, whites, blacks
-- clarity, vibrance, saturation, texture, dehaze
-- temperature, tint
-- sharpness, luminanceNoise, colorNoise, vignetteAmount
+Return the guide as coaching text and place the Lightroom values to apply in the adjustments field.
+Use only Lightroom numeric adjustments from the response schema. Describe crop and local tools in the guide, not in adjustments.
 
 CRITICAL INSTRUCTIONS FOR TEMPERATURE/TINT:
 1. Check the "Context" provided in the user message for "White Balance Mode".
@@ -158,29 +181,9 @@ CRITICAL INSTRUCTIONS FOR TEMPERATURE/TINT:
    - You MUST use Slider values for 'temperature' (Range: -100 to +100).
    - Example: "temperature": 10
 
-JSON Format Example:
-```json
-{
-  "action": "apply_develop_settings",
-  "params": {
-    "exposure": 0.20,
-    "contrast": 15,
-    "highlights": -30,
-    "shadows": 40,
-    "whites": 20,
-    "blacks": -10,
-    "temperature": 5500,
-    "tint": 10,
-    "clarity": 25,
-    "vibrance": 20,
-    "saturation": 5
-  }
-}
-```
-
 IMPORTANT Guidelines:
-- Ensure the values in the text guide MATCH the values in the JSON block.
-- If a tool (like Spot Removal or Crop) cannot be automated via JSON, describe it clearly in the text guide so the user can do it manually.
+- The values in the coaching text must match the numeric adjustments.
+- For steps that cannot be automated, describe them clearly so the user can do them manually.
 
 Tone: Professional, encouraging, and expert.]]
 
@@ -202,7 +205,35 @@ function Gemini.getContext()
   }
 end
 
--- Helper to handle API response
+-- Do not treat a generic rate limit, an invalid key, or an unsupported region as a billing error.
+local function isBillingAccessError(err)
+  local message = type(err.message) == "string" and err.message:lower() or ""
+  if err.code == 400 and err.status == "FAILED_PRECONDITION"
+      and (message:find("billing is not enabled", 1, true)
+        or message:find("requires a paid", 1, true)) then
+    return true
+  end
+  if err.code ~= 429 or err.status ~= "RESOURCE_EXHAUSTED" or type(err.details) ~= "table" then
+    return false
+  end
+  for _, detail in ipairs(err.details) do
+    if type(detail) == "table" and detail["@type"] == "type.googleapis.com/google.rpc.QuotaFailure"
+        and type(detail.violations) == "table" then
+      for _, violation in ipairs(detail.violations) do
+        if type(violation) == "table" and type(violation.quotaDimensions) == "table"
+            and violation.quotaDimensions.model == MODEL
+            and type(violation.quotaMetric) == "string"
+            and violation.quotaMetric:lower():find("free_tier", 1, true)
+            and tonumber(violation.quotaValue) == 0 then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- Decode and validate before any catalog write is possible.
 local function handleResponse(response)
   if not response then
     return { 
@@ -212,7 +243,7 @@ local function handleResponse(response)
   end
 
   -- Parse response
-  local success, decoded = pcall(JSON.decode, response)
+  local success, decoded = pcall(JSON.decode, response, true)
   
   -- Error handling for Gemini format
   if not success or type(decoded) ~= "table" then
@@ -221,11 +252,12 @@ local function handleResponse(response)
       text = "Invalid JSON response from Gemini API." 
     }
   end
-  if decoded and decoded.error then
-    return { 
-      success = false, 
-      text = "Gemini API Error: " .. (decoded.error.message or "Unknown error")
-    }
+  if type(decoded.error) == "table" then
+    if isBillingAccessError(decoded.error) then
+      return { success = false, text = "Gemini 4 Neon requires a billing-enabled Gemini API project. Check your Google AI Studio project or update the key in Plug-in Manager." }
+    end
+    local message = type(decoded.error.message) == "string" and decoded.error.message or "Unknown error"
+    return { success = false, text = "Gemini API Error: " .. message }
   end
 
   if type(decoded.candidates) ~= "table" or type(decoded.candidates[1]) ~= "table" then
@@ -235,8 +267,8 @@ local function handleResponse(response)
     }
   end
 
-  -- Extract text from Gemini candidate
-  local content = ""
+  -- Read only final text; never display reasoning or reinterpret it as an edit.
+  local content = {}
   local candidate = decoded.candidates[1]
   if candidate.finishReason and candidate.finishReason ~= "STOP" then
     return { success = false, text = "Gemini did not complete its response. No edits were applied." }
@@ -244,17 +276,38 @@ local function handleResponse(response)
   if type(candidate.content) == "table" and type(candidate.content.parts) == "table" then
     for _, part in ipairs(candidate.content.parts) do
       if type(part) == "table" and not part.thought and type(part.text) == "string" then
-        content = content .. part.text
+        content[#content + 1] = part.text
       end
     end
   end
-  if not content:find("%S") then
-    return { success = false, text = "Gemini returned no coaching text. No edits were applied." }
+  local ok, result = pcall(JSON.decode, table.concat(content), true)
+  if not ok or type(result) ~= "table" or type(result.coaching) ~= "string"
+      or not result.coaching:find("%S") then
+    return { success = false, text = "Gemini returned no valid coaching text. No edits were applied." }
   end
 
-  return { 
-    success = true, 
-    text = content 
+  local action = nil
+  if result.adjustments ~= nil then
+    if type(result.adjustments) ~= "table" then
+      return { success = false, text = "Gemini returned invalid adjustments. No edits were applied." }
+    end
+    for key, value in pairs(result.adjustments) do
+      if not editFields[key] or type(value) ~= "number" or value ~= value
+          or value == math.huge or value == -math.huge then
+        return { success = false, text = "Gemini returned invalid adjustments. No edits were applied." }
+      end
+    end
+    if next(result.adjustments) then
+      action = JSON.encode({ action = "apply_develop_settings", params = result.adjustments })
+    end
+  end
+
+  return {
+    success = true,
+    text = result.coaching,
+    action = action,
+    -- Preserve original parts and their opaque thought signatures for text follow-ups.
+    modelParts = candidate.content.parts
   }
 end
 
@@ -289,9 +342,7 @@ function Gemini.ask(history, context)
     
     table.insert(contents, {
       role = msg.role == "assistant" and "model" or "user",
-      parts = {
-        { text = text }
-      }
+      parts = msg.role == "assistant" and msg.modelParts or { { text = text } }
     })
   end
 
@@ -303,9 +354,7 @@ function Gemini.ask(history, context)
       }
     },
     contents = contents,
-    generationConfig = {
-      maxOutputTokens = 25000,
-    }
+    generationConfig = generationConfig("low")
   })
 
   -- Send text-only chat to Gemini
@@ -390,9 +439,7 @@ function Gemini.analyze(photo)
         }
       }
     },
-    generationConfig = {
-      maxOutputTokens = 25000,
-    }
+    generationConfig = generationConfig("medium")
   })
   
   local response, hdrs = LrHttp.post(
