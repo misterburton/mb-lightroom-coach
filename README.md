@@ -1,6 +1,6 @@
 # Lightroom Coach
 
-An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, providing real-time guidance, photo analysis, and transparent editing powered by Google's Gemini 3.8 Flash.
+An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, providing real-time guidance, photo analysis, and transparent editing powered by Google's Gemini 4 Neon.
 
 ## Features
 
@@ -9,7 +9,7 @@ An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, prov
 - **In-App Chat Interface**: Floating dialog with conversational AI that understands Lightroom Classic
 - **Transparent Learning**: All edits appear as separate steps in your History panel so you can see exactly what changed
 - **Context-Aware**: AI knows your current module, selected photos, and white balance mode for accurate suggestions
-- **Thinking Models**: Gemini 3.8 Flash handles both chat and photo analysis
+- **Thinking Models**: Gemini 4 Neon handles both chat and photo analysis
 
 ## Installation
 
@@ -28,7 +28,7 @@ An AI-powered teaching assistant that lives inside Adobe Lightroom Classic, prov
 3. **Get your Google Gemini API Key**:
    - Visit [Google AI Studio](https://aistudio.google.com/app/apikey)
    - **Important**: Set up billing and select the **Pay-as-you-go** plan (free tier keys don't work)
-   - Create a new API key in your paid project
+   - Keep your existing key if its project is billing-enabled, or create a key in a paid project
    - Copy the key
 
 4. **Configure the plug-in**:
@@ -96,7 +96,7 @@ The assistant can automatically adjust:
 
 ## Cost Considerations
 
-Both features use Gemini 3.8 Flash. Photo analysis sends a thumbnail and receives text; it does not generate images. Usage is billed by Google. See [current Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash).
+Both features use Gemini 4 Neon. Photo analysis sends a thumbnail and receives text; it does not generate images. Usage is billed by Google. See [current Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-4-neon).
 
 Monitor your usage at [Google Cloud Console](https://console.cloud.google.com/billing).
 
@@ -151,7 +151,7 @@ LightroomCoach.lrplugin/
 ## Technical Details
 
 ### AI Models
-- **Gemini 3.8 Flash** (`gemini-3.8-flash`): Text chat, editing guidance, and image-to-text photo analysis.
+- **Gemini 4 Neon** (`gemini-4-neon`): Text chat, editing guidance, and image-to-text photo analysis.
 
 ### Special Features
 - **Temperature/Tint Intelligence**: Automatically detects if your photo uses Kelvin mode (RAW) or slider mode (JPEG/TIFF) and adjusts values accordingly
@@ -161,7 +161,7 @@ LightroomCoach.lrplugin/
 
 ## Privacy & Data Usage
 
-Use a billing-enabled Google project for photo analysis. Google treats free and paid use differently; see the [Gemini API terms](https://aistudio.google.com/docs/terms) for data use.
+Gemini 4 Neon is only available on the paid Gemini API tier. See the [Gemini API terms](https://aistudio.google.com/docs/terms) for data use.
 
 This plugin only sends to Google's servers:
 - Your chat messages
